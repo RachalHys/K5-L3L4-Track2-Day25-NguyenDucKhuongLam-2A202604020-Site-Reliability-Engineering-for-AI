@@ -10,7 +10,7 @@ SLO giữ nguyên: TTFT p95 ≤ 800 ms, availability ≥ 99% trong 30 ngày.
 
 **A1.** Availability là số request trả 200 chia tổng request. Latency được theo dõi bằng p95 TTFT của request thành công; good rate là tỉ lệ request vừa thành công vừa có TTFT không quá 800 ms trên toàn bộ request. TTFT phản ánh thời gian chờ token đầu, còn TPOT phản ánh tốc độ sinh các token tiếp theo. Tách hai chỉ số giúp phân biệt chờ đợi ở gateway/provider với tốc độ decode.
 
-**A2.** Baseline với policy cuối có 137/137 request thành công, good rate 100%. Sắp xếp TTFT của các request thành công và lấy p95 theo quy ước của lab được **167,5 ms**, khớp kết quả tổng hợp; TPOT p95 là **8,18 ms**. [Baseline](../results/baseline.json), [log request](../results/baseline.requests.jsonl), [span](../results/baseline.spans.jsonl).
+**A2.** Bản hoàn thiện có 137/137 request thành công, good rate 100%. Sắp xếp TTFT của các request thành công và lấy p95 theo quy ước của lab được **167,5 ms**, khớp kết quả tổng hợp; TPOT p95 là **8,18 ms**. [Baseline](../results/baseline.json), [log request](../results/baseline.requests.jsonl), [span](../results/baseline.spans.jsonl).
 
 **A3.** Budget là 1%: 30 × 24 × 60 × 1% = **432 phút**. Với tải đều 300 request/phút, tổng có 12.960.000 request, nên budget là **129.600 request lỗi**. Đây là quy đổi theo tải giả định của đề; availability trong bài được đo theo request.
 
@@ -25,9 +25,9 @@ SLO giữ nguyên: TTFT p95 ≤ 800 ms, availability ≥ 99% trong 30 ngày.
 | [Backoff có jitter](../results/steps/backoff/chaos.json) | 100.0 / 206.2 / 1.290 | 0.0 / — / 3.000 | 92.6 / 2119.7 / 1.321 |
 | [Circuit breaker](../results/steps/breaker/chaos.json) | 100.0 / 206.0 / 1.290 | 0.0 / — / 0.261 | 86.4 / 1152.4 / 1.086 |
 | [Fallback](../results/steps/fallback/chaos.json) | 100.0 / 207.2 / 1.290 | 100.0 / 139.4 / 1.261 | 88.9 / 2091.6 / 1.272 |
-| [Policy cuối](../results/chaos.json) | 100.0 / 206.3 / 1.290 | 100.0 / 141.3 / 1.261 | 88.9 / 2090.6 / 1.272 |
+| [Bản hoàn thiện](../results/chaos.json) | 100.0 / 206.3 / 1.290 | 100.0 / 141.3 / 1.261 | 88.9 / 2090.6 / 1.272 |
 
-Retry được giới hạn ở 3 lần gọi mỗi model. Backoff bắt đầu ở 50 ms, tăng theo hàm mũ và lấy full jitter, trần 200 ms để dành phần lớn budget cho xử lý. Breaker mở sau 5 lỗi liên tiếp, chờ 2 giây rồi cho một probe; khóa bảo vệ trạng thái giữa các thread. Breaker giảm việc gọi model đã sập, còn fallback mới khôi phục được thành công. Ở outage, toàn bộ request thành công dùng model nhỏ hơn: giữ dịch vụ nhưng chấp nhận giảm chất lượng câu trả lời.
+Retry được giới hạn ở 3 lần gọi mỗi model. Backoff bắt đầu ở 50 ms, tăng theo hàm mũ và lấy full jitter, trần 200 ms để dành phần lớn budget cho xử lý. Breaker mở sau 5 lỗi liên tiếp, chờ 2 giây rồi cho một probe; khóa bảo vệ trạng thái giữa các thread. Breaker giảm việc gọi model đã sập, còn fallback mới khôi phục được thành công. Ở outage, toàn bộ request thành công dùng model nhỏ hơn để duy trì dịch vụ, với đánh đổi về chất lượng câu trả lời.
 
 **B2.** Retry 429, 502, 503 và 504 vì đây là rate limit hoặc lỗi upstream có thể hồi phục. Với 429, thời gian đợi ít nhất bằng `retry-after`. Không retry 400, 401, 403 hay 404 vì gửi lại cùng request không sửa được nội dung, xác thực, quyền hoặc tài nguyên sai. Request không hợp lệ cần được sửa trước khi gửi lại.
 
@@ -52,7 +52,7 @@ Từ chối sớm bằng 429 ở bucket hoặc 503 khi đầy giúp dành slot c
 
 ## Phần D: Capacity, đầu gối, Little's law
 
-**D1.** Theo mốc đầu tiên good rate dưới 99% của harness, bản trước là **20 request/s**, bản sau là **16 request/s**. Shedding khiến mốc này đến sớm hơn vì có từ chối sớm, nhưng giữ goodput khi quá tải:
+**D1.** Theo kết quả lab, ở mốc đầu tiên good rate dưới 99%, bản trước là **20 request/s**, bản sau là **16 request/s**. Shedding khiến mốc này đến sớm hơn vì có từ chối sớm, nhưng giữ goodput khi quá tải:
 
 | Offered (req/s) | Goodput trước | Goodput sau |
 |---:|---:|---:|
@@ -89,7 +89,7 @@ Cửa sổ dài giảm nhiễu, cửa sổ ngắn xác nhận lỗi còn diễn 
 | Chronic | Ticket | 2200 phút |
 | Blip | Không cảnh báo | — |
 
-Không có noise page; chronic chỉ tạo ticket và blip không đánh thức người trực. [Kết quả replay](../results/alerts.json).
+Không có page do nhiễu; chronic chỉ tạo ticket và blip không đánh thức người trực. [Kết quả replay](../results/alerts.json).
 
 **E2. Runbook cho page nhanh.**
 
@@ -109,7 +109,7 @@ Không có noise page; chronic chỉ tạo ticket và blip không đánh thức 
 | T+34 phút | Page nhanh được phát. |
 | T+60 phút | Replay kết thúc sự cố, tỉ lệ lỗi trở về mức nền. |
 
-**Nguyên nhân giả định.** Provider chính suy giảm, làm lỗi upstream tăng. Cần đối chiếu log theo model và status để kiểm tra giả thuyết; replay chỉ mô tả tỉ lệ lỗi. Không quy trách nhiệm cho cá nhân.
+**Nguyên nhân giả định.** Provider chính suy giảm, làm lỗi upstream tăng. Cần đối chiếu log theo model và status để kiểm tra giả thuyết; replay chỉ mô tả tỉ lệ lỗi.
 
 **Điều làm tốt và cần cải thiện.** Cảnh báo bắt được sự cố nhanh và chậm, đồng thời loại được blip. Cần theo dõi budget theo request, phân biệt lỗi provider với tải tenant và kiểm tra fallback định kỳ.
 
@@ -120,4 +120,4 @@ Không có noise page; chronic chỉ tạo ticket và blip không đánh thức 
 
 ## Ghi chú dùng AI
 
-Sử dụng Codex (OpenAI) hỗ trợ làm rõ yêu cầu, xây dựng và rà soát policy cùng luật cảnh báo, phân tích số đo và biên tập báo cáo. Việc kiểm chứng gồm chạy harness của lab, đối chiếu log với số tổng hợp, kiểm tra trạng thái breaker/bucket và các tiêu chí rubric. Các kết quả được giữ nguyên từ lần chạy thực tế.
+Sử dụng Codex (OpenAI) hỗ trợ làm rõ yêu cầu, xây dựng và rà soát policy cùng luật cảnh báo, phân tích số đo và biên tập báo cáo. Việc kiểm chứng gồm chạy các kịch bản của lab, đối chiếu log với số tổng hợp, kiểm tra trạng thái breaker/bucket và các tiêu chí rubric. Các kết quả được giữ nguyên từ lần chạy thực tế.
