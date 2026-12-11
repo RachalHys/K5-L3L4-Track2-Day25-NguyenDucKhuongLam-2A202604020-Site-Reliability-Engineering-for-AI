@@ -1,12 +1,6 @@
-"""Gateway reliability policy — THIS is the file you edit (Parts B and C).
+"""Reliability hooks for the frozen gateway (Parts B and C).
 
-The frozen gateway (vlab/gateway.py) imports this module and calls the hooks
-below on every request. The starter version runs, but it is naive on purpose:
-no retry, no circuit breaker, no per-tenant limit, no load shedding. Measure
-it first (`make baseline`, `make chaos`), then improve one hook at a time and
-measure again. Keep every change you can justify with a number.
-
-Rules: standard library only; do not import from vlab/; keep hook signatures.
+Standard library only; keep the hook signatures unchanged.
 """
 from __future__ import annotations
 
@@ -19,8 +13,8 @@ import time
 # --------------------------------------------------------------------------
 CONFIG = {
     "primary_model": "main-large",
-    "fallback_model": None,          # e.g. "fallback-small"; None = no fallback
-    "max_attempts": 1,               # total tries per model (1 = no retry)
+    "fallback_model": "fallback-small",          # smaller model when the primary is unavailable
+    "max_attempts": 3,               # total tries per model (1 = no retry)
     "request_timeout_s": 10.0,       # per provider call
     "max_inflight": 1000,            # gateway concurrency cap (C)
     "tenant_rate_per_s": 1000.0,     # token-bucket refill per tenant, requests/s (C)
@@ -36,36 +30,60 @@ CONFIG = {
 def backoff_delay(attempt: int, retry_after_s: float | None, rng: random.Random) -> float:
     """Seconds to wait before retry number `attempt` (1 = first retry).
 
-    `retry_after_s` is the provider's `retry-after` header when it sent a 429,
-    else None. TODO: exponential backoff with full jitter, honour retry-after,
-    and cap the delay so a retry never blows the TTFT SLO on its own.
+    Full jitter caps ordinary backoff at 200 ms. The provider's retry-after
+    is a minimum wait, even when it exceeds the TTFT budget.
     """
-    return 0.0
+    delay = rng.uniform(0.0, min(0.2, 0.05 * 2 ** (attempt - 1)))
+    return max(delay, retry_after_s or 0.0)
 
 
 def is_retryable(status: int) -> bool:
-    """Which provider statuses are worth retrying? TODO: decide and justify."""
-    return False
+    """Retry transient overload, rate limits and upstream failures."""
+    return status in (429, 502, 503, 504)
 
 
 # --------------------------------------------------------------------------
 # B2 · Circuit breaker (one instance per model)
 # --------------------------------------------------------------------------
 class CircuitBreaker:
-    """TODO: closed -> open after N consecutive failures -> half-open after
-    `reset_s` (let one probe through) -> closed on success / open on failure.
-    The starter never opens, so every request keeps hammering a dead model."""
+    """One breaker per model, with a single recovery probe."""
 
     def __init__(self, failure_threshold: int, reset_s: float):
         self.failure_threshold = failure_threshold
         self.reset_s = reset_s
         self.state = "closed"
+        self.failures = 0
+        self.opened_at = 0.0
+        self.probe_thread = None
+        self.lock = threading.Lock()
 
     def allow(self) -> bool:
-        return True
+        with self.lock:
+            if self.state == "closed":
+                return True
+            if self.state == "open" and now() - self.opened_at >= self.reset_s:
+                self.state = "half-open"
+                self.probe_thread = threading.get_ident()
+                return True
+            return False
 
     def record(self, success: bool) -> None:
-        pass
+        with self.lock:
+            # Ignore calls already in flight when the breaker opened.
+            if self.state == "open":
+                return
+            if self.state == "half-open" and self.probe_thread != threading.get_ident():
+                return
+            if success:
+                self.failures = 0
+                self.state = "closed"
+                self.probe_thread = None
+            else:
+                self.failures += 1
+                if self.state == "half-open" or self.failures >= self.failure_threshold:
+                    self.state = "open"
+                    self.opened_at = now()
+                    self.probe_thread = None
 
 
 # --------------------------------------------------------------------------
